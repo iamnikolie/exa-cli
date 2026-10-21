@@ -90,8 +90,8 @@ func TestSearchDefaultsAndMarkdown(t *testing.T) {
 	if d := b["includeDomains"].([]any); len(d) != 2 {
 		t.Fatalf("domains: %v", d)
 	}
-	if c := b["contents"].(map[string]any); c["highlights"] != true || c["text"] != nil {
-		t.Fatalf("default contents should be highlights only: %v", c)
+	if c := b["contents"].(map[string]any); c["text"] != nil || c["highlights"].(map[string]any)["dynamic"] != true {
+		t.Fatalf("default contents should be dynamic highlights only: %v", c)
 	}
 	for _, want := range []string{"### 1. Go 1.27 released", "https://go.dev/blog/go1.27 · 2026-08-12 · The Go Team", "> Go 1.27 adds X.", "**Summary:** Release post.", "### 2. Other"} {
 		if !strings.Contains(out, want) {
@@ -355,5 +355,38 @@ func TestContentConflicts(t *testing.T) {
 	f := filterFlags{includeDomains: []string{"a"}, excludeDomains: []string{"b"}}
 	if err := f.apply(map[string]any{}); err == nil {
 		t.Fatal("expected domain conflict error")
+	}
+}
+
+func TestSearchDynamicHighlights(t *testing.T) {
+	_, _, calls, err := run(t, searchReply, "search", "solar costs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := calls[0]
+	if c.headers.Get("Exa-Beta") != dynamicHighlightsBeta {
+		t.Fatalf("Exa-Beta = %q", c.headers.Get("Exa-Beta"))
+	}
+	b, _ := json.Marshal(c.body["contents"])
+	if string(b) != `{"highlights":{"dynamic":true}}` {
+		t.Fatalf("contents = %s", b)
+	}
+	cases := []struct {
+		args     []string
+		contents string
+	}{
+		{[]string{"--dynamic=false"}, `{"highlights":true}`},
+		{[]string{"--highlights-chars", "500"}, `{"highlights":{"maxCharacters":500}}`},
+		{[]string{"--text"}, `{"text":true}`},
+	}
+	for _, tc := range cases {
+		_, _, calls, err := run(t, searchReply, append([]string{"search", "x"}, tc.args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(calls[0].body["contents"])
+		if string(b) != tc.contents || calls[0].headers.Get("Exa-Beta") != "" {
+			t.Errorf("%v: contents %s beta %q", tc.args, b, calls[0].headers.Get("Exa-Beta"))
+		}
 	}
 }

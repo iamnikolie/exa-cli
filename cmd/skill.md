@@ -20,6 +20,10 @@ stdin), or `exa config init --api-key ...`, or just export `EXA_API_KEY`
 - `exa search <query>` — web search. Default content: highlights (relevance-
   sized snippets; cheapest useful context). Change with `--text [--max-chars N]`,
   `--summary [--summary-query q] [--summary-schema json]`, `--highlights-query q`,
+  Highlights are dynamic by default (one budget shared across results, ~half
+  the tokens at equal quality; beta header sent automatically);
+  `--dynamic=false` gives per-page highlights, `--highlights-chars N` a fixed
+  per-page budget (turns dynamic off),
   or `--no-contents` (links only).
   Filters: `-n 10`, `--type auto|fast|instant|neural|deep-lite|deep|deep-reasoning`,
   `--category company|people|news|publication|personal site|financial report`,

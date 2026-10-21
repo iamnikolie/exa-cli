@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/iamnikolie/exa-cli/internal/client"
 	"github.com/spf13/cobra"
 )
 
@@ -83,6 +85,8 @@ type contentFlags struct {
 	highlights     bool
 	highlightQuery string
 	highlightChars int
+	dynamic        bool
+	dynamicUsed    bool // build sent highlights.dynamic; post adds the beta header
 	summary        bool
 	summaryQuery   string
 	summarySchema  string
@@ -103,6 +107,7 @@ func (c *contentFlags) register(cmd *cobra.Command, withSwitch bool) {
 	fl.BoolVar(&c.highlights, "highlights", false, "include the most relevant snippets")
 	fl.StringVar(&c.highlightQuery, "highlights-query", "", "bias highlights toward this query (implies --highlights)")
 	fl.IntVar(&c.highlightChars, "highlights-chars", 0, "fixed highlight budget per page (implies --highlights)")
+	fl.BoolVar(&c.dynamic, "dynamic", true, "dynamic highlights: one budget shared across results (beta); --dynamic=false for per-page highlights")
 	fl.BoolVar(&c.summary, "summary", false, "include an LLM summary of each page")
 	fl.StringVar(&c.summaryQuery, "summary-query", "", "focus the summary on this question (implies --summary)")
 	fl.StringVar(&c.summarySchema, "summary-schema", "", "JSON schema for a structured summary: inline, @file or - (implies --summary)")
@@ -118,11 +123,27 @@ func (c *contentFlags) register(cmd *cobra.Command, withSwitch bool) {
 	}
 }
 
+// dynamicHighlightsBeta gates highlights.dynamic (research preview).
+const dynamicHighlightsBeta = "dynamic-highlights-2026-08-28"
+
+// post sends a contents-bearing request, adding the beta header when build
+// turned dynamic highlights on.
+func (c *contentFlags) post(cmd *cobra.Command, path string, body any) ([]byte, error) {
+	ctx, cancel := reqCtx(cmd)
+	defer cancel()
+	req := client.Request{Method: http.MethodPost, Path: path, Body: body}
+	if c.dynamicUsed {
+		req.Headers = map[string]string{"Exa-Beta": dynamicHighlightsBeta}
+	}
+	return cli.Do(ctx, req)
+}
+
 // build returns the content options. def names the content returned when the
 // caller asked for none: "highlights" for search, "text" for fetch.
 func (c *contentFlags) build(def string) (map[string]any, error) {
 	out := map[string]any{}
 	wantText := c.text || c.maxChars > 0
+	c.dynamicUsed = false
 	wantHL := c.highlights || c.highlightQuery != "" || c.highlightChars > 0
 	wantSum := c.summary || c.summaryQuery != "" || c.summarySchema != ""
 	if c.noContents {
@@ -153,6 +174,12 @@ func (c *contentFlags) build(def string) (map[string]any, error) {
 		}
 		if c.highlightChars > 0 {
 			h["maxCharacters"] = c.highlightChars
+		}
+		// A fixed per-page budget and dynamic sizing are exclusive; the explicit
+		// budget wins.
+		if c.dynamic && c.highlightChars == 0 {
+			h["dynamic"] = true
+			c.dynamicUsed = true
 		}
 		if len(h) == 0 {
 			out["highlights"] = true
@@ -275,9 +302,7 @@ var searchCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		ctx, cancel := reqCtx(cmd)
-		defer cancel()
-		raw, err := cli.Post(ctx, "/search", body)
+		raw, err := searchContents.post(cmd, "/search", body)
 		if err != nil {
 			return err
 		}
@@ -306,9 +331,7 @@ var similarCmd = &cobra.Command{
 		if contents != nil {
 			body["contents"] = contents
 		}
-		ctx, cancel := reqCtx(cmd)
-		defer cancel()
-		raw, err := cli.Post(ctx, "/findSimilar", body)
+		raw, err := similarContents.post(cmd, "/findSimilar", body)
 		if err != nil {
 			return err
 		}

@@ -160,9 +160,7 @@ var fetchCmd = &cobra.Command{
 			return err
 		}
 		body["urls"] = args
-		ctx, cancel := reqCtx(cmd)
-		defer cancel()
-		raw, err := cli.Post(ctx, "/contents", body)
+		raw, err := fetchContents.post(cmd, "/contents", body)
 		if err != nil {
 			return err
 		}

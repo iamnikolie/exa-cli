@@ -13,7 +13,8 @@ Covers the whole API surface: search (including deep search with structured
 output), page contents, find-similar, answer (with streaming), Agent runs, and a
 raw `exa api` passthrough for Websets, monitors, webhooks and anything newer.
 
-Sibling of [`fibery-cli`](https://github.com/iamnikolie/fibery-cli),
+Sibling of [`parallel-cli`](https://github.com/iamnikolie/parallel-cli) (see
+[Exa or Parallel?](#exa-or-parallel)), [`fibery-cli`](https://github.com/iamnikolie/fibery-cli),
 [`gitlab-cli`](https://github.com/iamnikolie/gitlab-cli),
 [`slack-cli`](https://github.com/iamnikolie/slack-cli) and
 [`dziga`](https://github.com/iamnikolie/dziga): same doctrine — plain text on
@@ -78,7 +79,8 @@ keys apart with profiles: `exa --config work config init`, then
 ## Usage
 
 ```bash
-# Search: 10 results with relevance-sized highlights
+# Search: 10 results with dynamic highlights (one excerpt budget shared across
+# results); --dynamic=false for fixed per-page highlights
 exa search "rust async runtime comparison"
 
 # Filters, dates, domains
@@ -127,6 +129,49 @@ Add to your `CLAUDE.md` (or a skill):
 Web search: use the `exa` CLI via Bash. Run `exa skill` once for the reference.
 Default: `exa search "<query>" -n 5`; read a page with `exa fetch <url> --max-chars 8000`.
 ```
+
+## Exa or Parallel?
+
+This CLI has a sibling for the other agent-search API: [`exa-cli`](https://github.com/iamnikolie/exa-cli)
+(`exa`) and [`parallel-cli`](https://github.com/iamnikolie/parallel-cli) (`para`) share
+flags, output formats and profiles, so an agent can use both side by side and compare.
+
+**Which to reach for**
+
+| Need | Better fit |
+|---|---|
+| General web search, highest recall per call | `exa search` |
+| Cheap, fast search at volume | `para search --mode fast` (~0.6 s, $0.001) |
+| One cited answer, fast | `exa answer` (fastest, cheapest) or `para ask -e low` |
+| Structured research with per-field citations | `para task run --schema` (or `exa agent run`) |
+| Same question over many rows | `para task batch` |
+| A verified list of companies or people | `para findall` / `para entities` |
+| Watch the web for changes | `para monitor` |
+| Pages similar to a URL, code examples | `exa similar`, `exa code` |
+
+**Our check (2026-10-21).** 30 random [SimpleQA](https://openai.com/index/introducing-simpleqa/)
+questions, both CLIs at default settings, graded by hand, latency at 5 concurrent requests:
+
+| Command | Correct | p50 | p90 | $ / call |
+|---|---|---|---|---|
+| `exa search -n 5 --dynamic=false` (gold answer in top 5) | 29/30 | 1.8 s | 3.1 s | 0.007 |
+| `exa search -n 5` (dynamic highlights, the default) | 29/30 | 1.8 s | 2.2 s | 0.007 |
+| `para search --mode fast -n 5` | 25/30 | 0.6 s | 0.7 s | 0.001 |
+| `para search -n 5` (advanced) | 26/30 | 2.9 s | 4.0 s | 0.005 |
+| `exa answer` | 29/30 | 1.4 s | 1.5 s | 0.005 |
+| `para ask -e low` | 30/30 | 3.3 s | 5.9 s | 0.010 |
+
+Exa returned ~20% more excerpt text per search than Parallel, which helps its
+recall; with dynamic highlights (exa-cli's default) it kept 29/30 on about half
+the text (median 2.9k vs 5.4k characters). Thirty
+questions is a small sample (±~8 points), SimpleQA facts are easy and likely
+indexed, and nothing here tests fresh news or multi-hop research.
+
+**Independent benchmark.** The [Artificial Analysis Search Index](https://artificialanalysis.ai/agents/search-api)
+runs one fixed agent and swaps only the search provider (DeepSearchQA, BrowseComp,
+AA-Omniscience). As of October 2026: Exa auto with dynamic highlights 80, Exa lite 79,
+Parallel advanced 75, Parallel basic 73, Parallel turbo 67. Vendor pages quote
+older runs of the same index; check the live leaderboard before deciding.
 
 ## Development
 
