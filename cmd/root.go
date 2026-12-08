@@ -76,14 +76,31 @@ var rootCmd = &cobra.Command{
 		if err := cfg.Validate(); err != nil {
 			return err
 		}
+		if cfg.OpenMode {
+			path, _ := config.Path(profile)
+			fmt.Fprintf(stderr, "warning: %s is readable by other users; run: chmod 600 %s\n", path, path)
+		}
+		if host := cfg.ForeignHost(); host != "" {
+			fmt.Fprintf(stderr, "note: the API key is sent to %s (EXA_BASE_URL or base_url), not to api.exa.ai\n", host)
+		}
 		client.UserAgent = "exa-cli/" + version
 		cli = client.New(cfg.APIKey, cfg.BaseURL)
 		cli.Verbose = verbose
+		cli.Log = stderr
 		return nil
 	},
 }
 
 func Execute() {
+	// Third-party text goes to the terminal stripped of control characters.
+	if isTerminal(os.Stdout) {
+		stdout = newTermWriter(os.Stdout)
+		rootCmd.SetOut(stdout)
+	}
+	if isTerminal(os.Stderr) {
+		stderr = newTermWriter(os.Stderr)
+		rootCmd.SetErr(stderr)
+	}
 	if err := rootCmd.ExecuteContext(context.Background()); err != nil {
 		os.Exit(1)
 	}

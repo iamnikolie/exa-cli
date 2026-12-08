@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,10 +14,49 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // UserAgent is sent on every request; the root command stamps the version in.
 var UserAgent = "exa-cli/dev"
+
+// Response size caps. A JSON answer past maxBody, or an error body past
+// maxErrorBody, is a broken or hostile server, not a result.
+const (
+	maxBody      = 64 << 20
+	maxErrorBody = 1 << 20
+)
+
+// keyHeader carries the API key. It is a custom header, so net/http does not
+// strip it on a cross-host redirect the way it strips Authorization.
+const keyHeader = "x-api-key"
+
+// checkRedirect follows a redirect only within the configured host and never
+// from https to http, so the API key never reaches another server or travels in
+// clear text.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	orig := via[0].URL
+	if !strings.EqualFold(req.URL.Host, orig.Host) || (orig.Scheme == "https" && req.URL.Scheme != "https") {
+		req.Header.Del(keyHeader)
+		return fmt.Errorf("refused redirect from %s://%s to %s://%s: the API key is only sent to the configured base URL",
+			orig.Scheme, orig.Host, req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
+
+// cleanText drops control characters (escape sequences included) from text
+// that comes from the server, keeping newlines and tabs.
+func cleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
 
 // APIError is a non-2xx answer from the Exa API.
 type APIError struct {
@@ -63,6 +103,7 @@ func statusHint(status int) string {
 // message as {"error":{"message":"..."}}, and proxies may send plain text.
 func ParseError(status int, body []byte) *APIError {
 	e := &APIError{Status: status}
+	defer func() { e.Message, e.Tag, e.RequestID = cleanText(e.Message), cleanText(e.Tag), cleanText(e.RequestID) }()
 	var head struct {
 		Error     json.RawMessage `json:"error"`
 		Message   string          `json:"message"`
@@ -103,6 +144,8 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	Verbose bool
+	// Log receives the --verbose dump; nil means os.Stderr.
+	Log io.Writer
 	// RetryWait is the initial backoff for 429/5xx when Retry-After is absent.
 	RetryWait time.Duration
 	// MaxRetries bounds retries of 429 and 502/503/504.
@@ -115,7 +158,7 @@ func New(apiKey, baseURL string) *Client {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		// No client-level timeout: deep search, answer and streams can run for
 		// minutes. Callers bound requests through the context instead.
-		http:       &http.Client{},
+		http:       &http.Client{CheckRedirect: checkRedirect},
 		RetryWait:  time.Second,
 		MaxRetries: 3,
 	}
@@ -158,7 +201,7 @@ func (c *Client) newHTTPRequest(ctx context.Context, r Request) (*http.Request, 
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("x-api-key", c.apiKey)
+	req.Header.Set(keyHeader, c.apiKey)
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -168,6 +211,25 @@ func (c *Client) newHTTPRequest(ctx context.Context, r Request) (*http.Request, 
 		req.Header.Set(k, v)
 	}
 	return req, body, nil
+}
+
+func (c *Client) log() io.Writer {
+	if c.Log != nil {
+		return c.Log
+	}
+	return os.Stderr
+}
+
+// readAll reads at most limit bytes and errors when the body is longer.
+func readAll(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return b, err
+	}
+	if int64(len(b)) > limit {
+		return b[:limit], fmt.Errorf("response larger than %d MiB", limit>>20)
+	}
+	return b, nil
 }
 
 func retryable(status int) bool {
@@ -192,9 +254,9 @@ func (c *Client) do(ctx context.Context, r Request) (*http.Response, error) {
 			return nil, err
 		}
 		if c.Verbose {
-			fmt.Fprintf(os.Stderr, "→ %s %s\n", req.Method, req.URL.String())
+			fmt.Fprintf(c.log(), "→ %s %s\n", req.Method, req.URL.String())
 			if body != nil {
-				fmt.Fprintf(os.Stderr, "%s\n", body)
+				fmt.Fprintf(c.log(), "%s\n", body)
 			}
 		}
 		resp, err := c.http.Do(req)
@@ -203,14 +265,14 @@ func (c *Client) do(ctx context.Context, r Request) (*http.Response, error) {
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			if c.Verbose {
-				fmt.Fprintf(os.Stderr, "← HTTP %d\n", resp.StatusCode)
+				fmt.Fprintf(c.log(), "← HTTP %d\n", resp.StatusCode)
 			}
 			return resp, nil
 		}
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := readAll(resp.Body, maxErrorBody)
 		resp.Body.Close()
 		if c.Verbose {
-			fmt.Fprintf(os.Stderr, "← HTTP %d\n%s\n", resp.StatusCode, b)
+			fmt.Fprintf(c.log(), "← HTTP %d\n%s\n", resp.StatusCode, b)
 		}
 		if !retryable(resp.StatusCode) || attempt >= c.MaxRetries {
 			return nil, ParseError(resp.StatusCode, b)
@@ -237,12 +299,12 @@ func (c *Client) Do(ctx context.Context, r Request) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	b, err := readAll(resp.Body, maxBody)
 	if err != nil {
 		return nil, fmt.Errorf("read Exa response: %w", err)
 	}
 	if c.Verbose {
-		fmt.Fprintf(os.Stderr, "%s\n", b)
+		fmt.Fprintf(c.log(), "%s\n", b)
 	}
 	return b, nil
 }
@@ -266,7 +328,7 @@ func (c *Client) Stream(ctx context.Context, r Request, fn func(data []byte) err
 	defer resp.Body.Close()
 	return ScanSSE(resp.Body, func(data []byte) error {
 		if c.Verbose {
-			fmt.Fprintf(os.Stderr, "← %s\n", data)
+			fmt.Fprintf(c.log(), "← %s\n", data)
 		}
 		return fn(data)
 	})
