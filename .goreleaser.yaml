@@ -4,7 +4,8 @@ project_name: exa-cli
 
 before:
   hooks:
-    - go mod tidy
+    # Check, not fix: the release must build from the tagged go.mod/go.sum.
+    - go mod tidy -diff
 
 builds:
   - id: exa
