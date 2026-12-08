@@ -5,8 +5,8 @@ agent runs. Markdown on stdout, errors/progress/cost on stderr.
 
 ## Setup
 Key from https://dashboard.exa.ai/api-keys. `exa config init` (prompts or reads
-stdin), or `exa config init --api-key ...`, or just export `EXA_API_KEY`
-(overrides the file). Profiles: `--config <name>` (env `EXA_CONFIG`, default
+stdin; `--api-key` works but lands in shell history), or just export `EXA_API_KEY`
+(overrides the file). `EXA_BASE_URL` must be https (http only for localhost). Profiles: `--config <name>` (env `EXA_CONFIG`, default
 `default`) → `~/.exa-cli/<name>/config.yaml`. `exa config show` masks the key.
 
 ## Global

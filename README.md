@@ -40,7 +40,7 @@ tar xzf exa-cli_*_darwin_arm64.tar.gz
 sudo mv exa /usr/local/bin/
 ```
 
-**With Go** (1.23+) — note `go install` names the binary after the module, so
+**With Go** (1.26+) — note `go install` names the binary after the module, so
 rename it:
 
 ```bash
@@ -68,13 +68,19 @@ Check what you got with `exa version`.
 Get an API key at [dashboard.exa.ai/api-keys](https://dashboard.exa.ai/api-keys), then either:
 
 ```bash
-exa config init                 # paste the key when prompted (or pipe it on stdin)
+exa config init                 # paste the key when prompted, not echoed (or pipe it on stdin)
 export EXA_API_KEY=...          # or use the env var; it overrides the saved key
 ```
 
 The key is stored in `~/.exa-cli/default/config.yaml` (mode 0600). Keep several
 keys apart with profiles: `exa --config work config init`, then
-`exa --config work search ...` or `EXA_CONFIG=work`.
+`exa --config work search ...` or `EXA_CONFIG=work`. Profile names are letters,
+digits, `.`, `_` and `-`.
+
+`EXA_BASE_URL` (or `base_url` in the profile file) points the CLI at a proxy.
+It must be `https`, except for `localhost`; the CLI notes on stderr when the key
+goes to a host other than `api.exa.ai`, and never follows a redirect to another
+host.
 
 ## Usage
 

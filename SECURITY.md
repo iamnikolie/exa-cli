@@ -28,9 +28,20 @@ Some things are known and by design rather than vulnerabilities:
 - **`--verbose` prints request and response bodies to stderr.** The key is not
   logged, but your queries and the returned page content are. Redact before
   pasting output into an issue.
-- **Web content is rendered as it arrives.** Search results and fetched pages are
-  written by third parties. The CLI does not sanitize them for the terminal, and
-  an agent reading them should treat them as untrusted input (prompt injection).
+- **Web content is untrusted.** Search results and fetched pages are written by
+  third parties. On a terminal the CLI strips control characters (escape
+  sequences) from what it prints; piped output is passed through byte-exact. An
+  agent reading either should treat it as untrusted input (prompt injection).
+
+What the CLI does to keep the key on the Exa host:
+
+- It sends the key only to the configured base URL, which must be `https`
+  (plain `http` only for `localhost`), and notes on stderr when that host is not
+  `api.exa.ai`.
+- It refuses a redirect to another host or from `https` to `http`.
+- `exa config init` writes the file at 0600 in a 0700 directory, also when they
+  already existed with looser modes, and every command warns when the file is
+  readable by others.
 
 Revoke a leaked key at [dashboard.exa.ai/api-keys](https://dashboard.exa.ai/api-keys);
 it stops working immediately.

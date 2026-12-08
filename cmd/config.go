@@ -9,6 +9,7 @@ import (
 
 	"github.com/iamnikolie/exa-cli/internal/config"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var initKey string
@@ -48,15 +49,24 @@ var configCmd = &cobra.Command{
 var configInitCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Save an API key (writes ~/.exa-cli/<profile>/config.yaml, mode 0600)",
-	Example: `  exa config init                         # prompts; paste the key
+	Example: `  exa config init                         # prompts; the pasted key is not echoed
   pbpaste | exa config init
-  exa --config work config init --api-key "$WORK_EXA_KEY"`,
+  exa --config work config init           # a second profile`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		in := stdin
 		if initKey == "" && os.Getenv("EXA_API_KEY") == "" {
 			fmt.Fprint(stderr, "Exa API key (https://dashboard.exa.ai/api-keys): ")
+			if f, ok := stdin.(*os.File); ok && isTerminal(f) {
+				b, err := term.ReadPassword(int(f.Fd()))
+				fmt.Fprintln(stderr)
+				if err != nil {
+					return fmt.Errorf("read API key: %w", err)
+				}
+				in = strings.NewReader(string(b) + "\n")
+			}
 		}
-		key, err := resolveInitKey(initKey, stdin)
+		key, err := resolveInitKey(initKey, in)
 		if err != nil {
 			return err
 		}
@@ -99,7 +109,7 @@ var configShowCmd = &cobra.Command{
 }
 
 func init() {
-	configInitCmd.Flags().StringVar(&initKey, "api-key", "", "Exa API key; else EXA_API_KEY or stdin")
+	configInitCmd.Flags().StringVar(&initKey, "api-key", "", "Exa API key (lands in shell history and the process list; prefer stdin or EXA_API_KEY)")
 	configCmd.AddCommand(configInitCmd, configShowCmd)
 	rootCmd.AddCommand(configCmd)
 }
